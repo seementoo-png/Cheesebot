@@ -18,24 +18,24 @@ from flask import Flask
 # ─────────────────────────────────────────────────────────────────────────────
 # ОСНОВНЫЕ НАСТРОЙКИ И ID
 # ─────────────────────────────────────────────────────────────────────────────
-_data_lock = threading.Lock()
-BACKUP_META = ".backup_meta"
-BACKUP_EVERY_14D = 14 * 24 * 3600 # 14 дней
+_data_lock       = threading.Lock()
+BACKUP_META      = ".backup_meta"
+BACKUP_EVERY_14D = 14 * 24 * 3600  # 14 дней
 
-TOKEN = os.environ.get("BOT_TOKEN", "")
+TOKEN        = os.environ.get("BOT_TOKEN", "")
 PROXYAPI_KEY = os.environ.get("PROXYAPI_KEY", "")
-AI_MODEL = os.environ.get("AI_MODEL", "google/gemini-3.5-flash-lite")
+AI_MODEL     = os.environ.get("AI_MODEL", "google/gemini-3.5-flash-lite")
 
-ADMIN_ID = int(os.environ.get("ADMIN_ID", "1951941145")) # Владелец: Лемон
-SOTABY_ID = int(os.environ.get("SOTABY_ID", os.environ.get("SOTABI_ID", "2126277720"))) # Мама / Сотаби
-NRENDER_ID = int(os.environ.get("NRENDER_ID", "8577902437")) # NRender (Эн, Крипер)
+ADMIN_ID   = int(os.environ.get("ADMIN_ID", "1951941145"))   # Владелец: Лемон
+SOTABY_ID  = int(os.environ.get("SOTABY_ID", os.environ.get("SOTABI_ID", "2126277720")))  # Мама / Сотаби
+NRENDER_ID = int(os.environ.get("NRENDER_ID", "8577902437"))  # NRender (Эн, Крипер)
 
-DATA_FILE = "data.json"
+DATA_FILE  = "data.json"
 FACTS_FILE = "facts.json"
 
 # Защита от бесконечного диалога между ботами (уроборос)
-BOT_PING_COOLDOWN = 25 # секунд между пингами от другого бота в одном чате
-MAX_BOT_CHAIN = 4 # максимум обменов подряд без вмешательства человека
+BOT_PING_COOLDOWN = 25   # секунд между пингами от другого бота в одном чате
+MAX_BOT_CHAIN     = 4    # максимум обменов подряд без вмешательства человека
 
 bot = telebot.TeleBot(TOKEN, threaded=True, num_threads=4) if TOKEN else None
 
@@ -158,11 +158,11 @@ AI_FEW_SHOT_EXAMPLES = [
 ]
 
 RELATION_LABELS = {
-    "family": "Родное (семья / мама / владелец)",
-    "good": "Хорошее (свой человек)",
-    "neutral": "Спокойное (обычное)",
-    "bad": "Настороженное",
-    "hostile": "Напряжённое",
+    "family":   "Родное (семья / мама / владелец)",
+    "good":     "Хорошее (свой человек)",
+    "neutral":  "Спокойное (обычное)",
+    "bad":      "Настороженное",
+    "hostile":  "Напряжённое",
 }
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -185,21 +185,22 @@ def _default_known_people():
     }
 
 def _parse_data(d):
-    unames = {int(k): str(v) for k, v in d.get("user_names", {}).items()}
-    chats = set(int(x) for x in d.get("all_chats", []))
+    unames  = {int(k): str(v) for k, v in d.get("user_names", {}).items()}
+    chats   = set(int(x) for x in d.get("all_chats", []))
     aichats = set(int(x) for x in d.get("ai_enabled_chats", []))
-    aihist = {int(k): v for k, v in d.get("ai_chat_histories", {}).items() if isinstance(v, list)}
+    aihist  = {int(k): v for k, v in d.get("ai_chat_histories", {}).items() if isinstance(v, list)}
     airules = [x for x in d.get("ai_custom_rules", []) if isinstance(x, dict)]
     known_p = {int(k): v for k, v in d.get("known_people", {}).items() if isinstance(v, dict)}
     ai_rels = {int(k): v for k, v in d.get("ai_relations", {}).items() if isinstance(v, dict)}
-    used_f = {str(k): [int(i) for i in v] for k, v in d.get("used_fact_ids", {}).items() if isinstance(v, list)}
-    sched = d.get("daily_fact_schedule", {})
+    used_f  = {str(k): [int(i) for i in v] for k, v in d.get("used_fact_ids", {}).items() if isinstance(v, list)}
+    sched   = d.get("daily_fact_schedule", {})
     if not isinstance(sched, dict):
         sched = {}
-    return unames, chats, aichats, aihist, airules, known_p, ai_rels, used_f, sched
+    anon_ow = {int(k): int(v) for k, v in d.get("anon_owners", {}).items()}
+    return unames, chats, aichats, aihist, airules, known_p, ai_rels, used_f, sched, anon_ow
 
 def load_data():
-    empty = ({}, set(), set(), {}, [], _default_known_people(), {}, {}, {})
+    empty = ({}, set(), set(), {}, [], _default_known_people(), {}, {}, {}, {})
     for path in [DATA_FILE, DATA_FILE + ".bak"]:
         if os.path.exists(path):
             try:
@@ -213,7 +214,7 @@ def load_data():
 
 (user_names, all_chats, ai_enabled_chats, ai_chat_histories,
  ai_custom_rules, known_people, ai_relations, used_fact_ids,
- daily_fact_schedule) = load_data()
+ daily_fact_schedule, anon_owners) = load_data()
 
 FACTS_POOL = load_facts()
 
@@ -223,17 +224,18 @@ for k_uid, k_def in _default_known_people().items():
 
 def build_structured_payload():
     return {
-        "bot_name": "XCheese (Чиз / Сыр)",
-        "facts_count": len(FACTS_POOL),
-        "user_names": {str(k): v for k, v in user_names.items()},
-        "all_chats": list(all_chats),
-        "ai_enabled_chats": list(ai_enabled_chats),
-        "ai_chat_histories": {str(k): v[-50:] for k, v in ai_chat_histories.items()},
-        "ai_custom_rules": ai_custom_rules,
-        "known_people": {str(k): v for k, v in known_people.items()},
-        "ai_relations": {str(k): v for k, v in ai_relations.items()},
-        "used_fact_ids": used_fact_ids,
+        "bot_name":            "XCheese (Чиз / Сыр)",
+        "facts_count":         len(FACTS_POOL),
+        "user_names":          {str(k): v for k, v in user_names.items()},
+        "all_chats":           list(all_chats),
+        "ai_enabled_chats":    list(ai_enabled_chats),
+        "ai_chat_histories":   {str(k): v[-50:] for k, v in ai_chat_histories.items()},
+        "ai_custom_rules":     ai_custom_rules,
+        "known_people":        {str(k): v for k, v in known_people.items()},
+        "ai_relations":        {str(k): v for k, v in ai_relations.items()},
+        "used_fact_ids":       used_fact_ids,
         "daily_fact_schedule": daily_fact_schedule,
+        "anon_owners":         {str(k): int(v) for k, v in anon_owners.items()},
     }
 
 def save_data():
@@ -254,10 +256,10 @@ save_data()
 # ─────────────────────────────────────────────────────────────────────────────
 # СОСТОЯНИЯ В ПАМЯТИ
 # ─────────────────────────────────────────────────────────────────────────────
-waiting_for_broadcast = False
-waiting_for_base_upload = False
-ai_training_mode = False
-ai_training_buffer = []
+waiting_for_broadcast    = False
+waiting_for_base_upload  = False
+ai_training_mode         = False
+ai_training_buffer       = []
 ai_chat_histories_backup = {}
 
 # Для защиты от бесконечного цикла с другими ботами: {chat_id: {"last_ts": float, "chain": int}}
@@ -292,6 +294,21 @@ def register_user(user):
 def get_display_name(user):
     register_user(user)
     return user_names.get(int(user.id), user.first_name or "друг")
+
+def resolve_real_sender(message):
+    """Если пишет анонимный админ группы (GroupAnonymousBot) и для чата задана привязка,
+    возвращает (real_uid, real_name) вместо Group."""
+    u = message.from_user
+    if not u:
+        return None, "друг"
+    is_anon = (u.id == 1087968824) or (
+        message.sender_chat is not None and message.sender_chat.id == message.chat.id
+    )
+    if is_anon and message.chat.id in anon_owners:
+        real_uid = int(anon_owners[message.chat.id])
+        real_name = known_people.get(real_uid, {}).get("name") or user_names.get(real_uid) or f"Игрок_{real_uid}"
+        return real_uid, real_name
+    return u.id, get_display_name(u)
 
 def get_user_relation(uid):
     uid = int(uid)
@@ -570,8 +587,9 @@ def call_proxyapi_gemini(chat_id, user_id, user_nick, text, allow_ping_en=True):
     return None
 
 def handle_ai_conversation(message, text, allow_ping_en=True):
-    uid = message.from_user.id
-    nick = get_display_name(message.from_user)
+    uid, nick = resolve_real_sender(message)
+    if uid is None:
+        return
     try:
         bot.send_chat_action(message.chat.id, "typing")
     except Exception:
@@ -667,7 +685,7 @@ def build_txt_export() -> bytes:
     payload = build_structured_payload()
     lines = [
         f"XCheese Database Export — {now}",
-        f"Users: {len(user_names)} | Chats: {len(all_chats)} | Facts: {len(FACTS_POOL)}",
+        f"Users: {len(user_names)}  |  Chats: {len(all_chats)}  |  Facts: {len(FACTS_POOL)}",
         "",
         "=" * 50,
         "Known People:",
@@ -717,10 +735,10 @@ def restore_from_txt(raw: bytes) -> bool:
 def reload_globals():
     global user_names, all_chats, ai_enabled_chats, ai_chat_histories
     global ai_custom_rules, known_people, ai_relations, used_fact_ids
-    global daily_fact_schedule
+    global daily_fact_schedule, anon_owners
     (user_names, all_chats, ai_enabled_chats, ai_chat_histories,
      ai_custom_rules, known_people, ai_relations, used_fact_ids,
-     daily_fact_schedule) = load_data()
+     daily_fact_schedule, anon_owners) = load_data()
 
 def tg_backup(reason="Авто-бэкап (каждые 14 дней)"):
     if bot is None:
@@ -839,6 +857,27 @@ def register_handlers():
         get_user_relation(t_uid)
         save_data()
         safe_send(message.chat.id, f"запомнил {t_name} ({t_uid})!")
+
+    @bot.message_handler(commands=["bindanon"])
+    def on_bindanon(message):
+        if message.from_user is None:
+            return
+        is_anon_sender = (message.from_user.id == 1087968824) or (
+            message.sender_chat is not None and message.sender_chat.id == message.chat.id
+        )
+        if message.from_user.id != ADMIN_ID and not is_anon_sender:
+            return
+        if message.chat.type == "private":
+            safe_send(message.chat.id, "эту команду нужно писать в той группе, где включена анонимность!")
+            return
+        parts = message.text.split()
+        if len(parts) < 2 or not parts[1].lstrip("-").isdigit():
+            safe_send(message.chat.id, "формат: /bindanon [user_id]")
+            return
+        real_uid = int(parts[1])
+        anon_owners[int(message.chat.id)] = real_uid
+        save_data()
+        safe_send(message.chat.id, "сделано! теперь в этом чате я тебя узнаю даже в анонимности")
 
     @bot.message_handler(commands=["relation", "отношение"])
     def on_relation_cmd(message):
@@ -1129,6 +1168,7 @@ def register_handlers():
                 "• Рассылка — рассылка по всем чатам\n"
                 "• /aichat — вкл/выкл ии-общение в группе\n"
                 "• /know [id] [заметка] — запомнить человека\n"
+                "• /bindanon [user_id] — привязать анонимного админа в группе\n"
                 "• /new — режим обучения ии в лс\n"
                 "• /newlist, /newdel [номер] — уроки ии\n"
                 "• /clearai, /backai — история ии\n"
